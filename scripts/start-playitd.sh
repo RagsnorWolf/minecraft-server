@@ -31,11 +31,14 @@ screen -S playit -X quit >/dev/null 2>&1 || true
 # viejo. Solo damos el daemon por vivo si el socket responde de verdad.
 screen -wipe >/dev/null 2>&1 || true
 
+playit_ready() {
+  command -v playit >/dev/null 2>&1 || return 1
+  playit --socket-path "$SOCKET" status 2>&1 | grep -q 'playitd daemon status'
+}
+
 daemon_live=false
-if [ -S "$SOCKET" ] && command -v playit >/dev/null 2>&1; then
-  if playit --socket-path "$SOCKET" status >/dev/null 2>&1; then
-    daemon_live=true
-  fi
+if [ -S "$SOCKET" ] && playit_ready; then
+  daemon_live=true
 fi
 
 if [ "$daemon_live" = "true" ]; then
@@ -53,7 +56,7 @@ ready=false
 for i in $(seq 1 20); do
   if [ -S "$SOCKET" ]; then
     if command -v playit >/dev/null 2>&1; then
-      if playit --socket-path "$SOCKET" status >/dev/null 2>&1; then
+      if playit_ready; then
         ready=true
         break
       fi
