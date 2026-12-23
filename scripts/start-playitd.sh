@@ -27,9 +27,21 @@ fi
 # Evitar la antigua CLI que intentaba usar el servicio inexistente de systemd.
 screen -S playit -X quit >/dev/null 2>&1 || true
 
-if [ -S "$SOCKET" ] && screen -ls 2>/dev/null | grep -qE '[.]playitd[[:space:]]'; then
+# Tras suspender/reanudar el Codespace pueden quedar sesiones "Dead" y un socket
+# viejo. Solo damos el daemon por vivo si el socket responde de verdad.
+screen -wipe >/dev/null 2>&1 || true
+
+daemon_live=false
+if [ -S "$SOCKET" ] && command -v playit >/dev/null 2>&1; then
+  if playit --socket-path "$SOCKET" status >/dev/null 2>&1; then
+    daemon_live=true
+  fi
+fi
+
+if [ "$daemon_live" = "true" ]; then
   echo "El daemon Playit ya está ejecutándose."
 else
+  screen -S playitd -X quit >/dev/null 2>&1 || true
   rm -f "$SOCKET"
   echo "Iniciando playitd directamente, sin systemd..."
   screen -dmS playitd bash -lc \
@@ -37,17 +49,30 @@ else
     _ "$PLAYITD" "$SECRET" "$SOCKET" "$LOG"
 fi
 
-for i in $(seq 1 15); do
+ready=false
+for i in $(seq 1 20); do
   if [ -S "$SOCKET" ]; then
-    chmod 600 "$SECRET" 2>/dev/null || true
-    echo "Playit daemon listo. Socket privado: $SOCKET"
-    echo "Log: $LOG"
-    exit 0
+    if command -v playit >/dev/null 2>&1; then
+      if playit --socket-path "$SOCKET" status >/dev/null 2>&1; then
+        ready=true
+        break
+      fi
+    else
+      ready=true
+      break
+    fi
   fi
   sleep 1
 done
 
-echo "ERROR: playitd no creó su socket."
+if [ "$ready" = "true" ]; then
+  chmod 600 "$SECRET" 2>/dev/null || true
+  echo "Playit daemon listo. Socket privado: $SOCKET"
+  echo "Log: $LOG"
+  exit 0
+fi
+
+echo "ERROR: playitd no respondió en el socket."
 echo "Últimas líneas del log:"
 tail -n 60 "$LOG" 2>/dev/null || true
 echo "Consola de screen:"
